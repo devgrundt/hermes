@@ -1,0 +1,28 @@
+# Build outputs
+/target/
+/installer-win/target/
+/installer-win/stage/
+/installer-win/payload.zip
+/installer-win/*.o
+/assets/*.o
+*.exe
+*.new
+
+# Local user data & credentials (NEVER commit!)
+hermes.db
+hermes.db-wal
+hermes.db-shm
+/epic-accounts/
+/ubisoft-prefix/
+/quarantine/
+/optimizer-runs/
+/sandboxes/
+/bridge/
+/tools/
+/webview-profile/
+.env
+*.log
+*.bak
+*.hermes.bak
+/.cargo/
+/backups/

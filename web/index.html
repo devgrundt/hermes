@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hermes</title>
+  <link rel="icon" type="image/svg+xml" href="/hermes-icon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+
+<!-- Full-bleed Dynamic Atmospheric Game Backdrop -->
+<div class="backdrop-stage">
+  <div class="backdrop-layer visible" id="backdrop-a"></div>
+  <div class="backdrop-layer" id="backdrop-b"></div>
+  <div class="backdrop-vignette"></div>
+</div>
+
+<div class="app-shell">
+  <!-- Top Bar (Valkyrie HUD) -->
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-icon" src="/hermes-icon.svg" alt="Hermes" />
+      <span class="brand-wordmark">HERMES</span>
+    </div>
+
+    <nav class="nav-pill-bar">
+      <button class="nav-btn active" data-view="library">Biblioteca</button>
+      <button class="nav-btn" data-view="optimizer">Optimizador</button>
+      <button class="nav-btn" data-view="quarantine">Cuarentena</button>
+      <button class="nav-btn" data-view="accounts">Cuentas</button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="hud-telemetry-pill" id="hud-telemetry" title="Monitor de hardware">
+        <span id="hud-telemetry-text">Detectando hardware...</span>
+      </div>
+
+      <button class="hud-console-pill gta" id="btn-gta-console" style="display:none;" title="Iniciar GTA V Online en Modo Consola (sin escritorio Windows, + Steam + Discord en monitor derecho)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="6" width="20" height="12" rx="3"></rect>
+          <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"></path>
+        </svg>
+        <span>GTA V</span>
+      </button>
+
+      <button class="hud-console-pill nr" id="btn-nr-console" style="display:none;" title="Iniciar Elden Ring Nightreign en Modo Consola (sin escritorio Windows, + Steam + Discord en monitor derecho)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 15 8.5 22 9.3 17 14 18.2 21 12 17.7 5.8 21 7 14 2 9.3 9 8.5 12 2"></polygon>
+        </svg>
+        <span>Nightreign</span>
+      </button>
+
+      <button class="hud-console-pill" id="btn-os-switch" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+        <span id="os-switch-label">Volver a Linux</span>
+      </button>
+
+      <button class="hud-console-pill" id="btn-update-pill" style="display:none; border-color:rgba(244,63,94,0.55); background:rgba(244,63,94,0.16);" title="Nueva versión disponible en GitHub Releases (verificada con SHA-256)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:#f43f5e;">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span id="update-pill-label">Actualizar</span>
+      </button>
+
+      <button class="icon-only-btn" id="btn-refresh-all" title="Actualizar biblioteca y telemetría">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="23 4 23 10 17 10"></polyline>
+          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Pending Dual-Boot Handoff Banner -->
+  <div class="handoff-banner" id="handoff-banner">
+    <div>
+      <strong id="handoff-title">Juego en cola</strong>
+      <span id="handoff-sub" style="color:var(--muted); margin-left:8px; font-size:12.5px;"></span>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn btn-primary btn-sm" id="btn-handoff-launch">Lanzar ahora</button>
+      <button class="btn btn-sm" id="btn-handoff-dismiss">Descartar</button>
+    </div>
+  </div>
+
+  <!-- Views Container -->
+  <div class="views-container">
+
+    <!-- VIEW 1: VALKYRIE HUD LIBRARY -->
+    <section class="view-section active" id="view-library">
+      <div class="library-stage">
+        <!-- Hero Focused Game Area -->
+        <div class="hero-focus">
+          <h1 class="hero-title" id="hero-title">HERMES</h1>
+
+          <div class="hero-meta-row" id="hero-meta-row">
+            <span class="tier-chip tier-platinum" id="hero-tier">PLATINUM</span>
+            <span class="hero-meta-item" id="hero-playtime-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+              <span id="hero-playtime">0.0 h</span>
+            </span>
+            <span class="hero-meta-item" id="hero-platform-text">Steam · Instalado</span>
+          </div>
+
+          <div class="hero-actions">
+            <button class="btn-hero-play" id="btn-hero-play">
+              <svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+              <span id="hero-play-label">Jugar</span>
+            </button>
+
+            <button class="btn-hero-glass" id="btn-hero-opt">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="4" y1="21" x2="4" y2="14"></line>
+                <line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line>
+                <line x1="20" y1="12" x2="20" y2="3"></line>
+                <line x1="1" y1="14" x2="7" y2="14"></line>
+                <line x1="9" y1="8" x2="15" y2="8"></line>
+                <line x1="17" y1="16" x2="23" y2="16"></line>
+              </svg>
+              <span>Optimizar</span>
+            </button>
+
+            <label class="hero-toggle-wrap" id="wrap-hero-mangohud">
+              <span>MangoHud</span>
+              <span class="switch">
+                <input type="checkbox" id="hero-mangohud" />
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <label class="hero-toggle-wrap" id="wrap-hero-gamemode">
+              <span>GameMode</span>
+              <span class="switch">
+                <input type="checkbox" id="hero-gamemode" />
+                <span class="slider"></span>
+              </span>
+            </label>
+
+            <button class="btn-hero-glass" id="btn-hero-details" style="padding:11px 14px;" title="Detalles, ruta y variables de entorno">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="1"></circle>
+                <circle cx="19" cy="12" r="1"></circle>
+                <circle cx="5" cy="12" r="1"></circle>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Non-invasive Most-Played Quick-Launch Shortcuts -->
+          <div class="quick-launch-strip" id="quick-launch-strip">
+            <span class="quick-launch-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+              <span>Más jugados</span>
+            </span>
+            <div id="quick-launch-items" style="display:contents;"></div>
+          </div>
+        </div>
+
+        <!-- Compact Filter Strip + Horizontal 2:3 Poster Carousel -->
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="carousel-controls">
+            <div class="filter-pills" id="filter-pills">
+              <button class="pill active" data-filter="installed">Instalados</button>
+              <button class="pill" data-filter="all">Todos</button>
+              <button class="pill" data-filter="linux">Solo Linux</button>
+              <button class="pill" data-filter="winonly">Solo Windows</button>
+              <button class="pill" data-filter="steam">Steam</button>
+              <button class="pill" data-filter="epic">Epic</button>
+              <button class="pill" data-filter="ubisoft">Ubisoft</button>
+              <button class="pill" data-filter="sandbox">Sandbox</button>
+            </div>
+
+            <div class="carousel-right-tools">
+              <span id="lib-stats" style="font-size:11.5px; color:var(--muted);"></span>
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" id="lib-search" placeholder="Buscar juego..." />
+              </div>
+              <button class="btn btn-sm" id="btn-sync-compat" title="Sincronizar ProtonDB y AreWeAntiCheatYet">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+                <span>ProtonDB</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="carousel-wrapper">
+            <button class="carousel-arrow left" id="btn-carousel-left" title="Anterior">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            </button>
+            <div class="carousel-track" id="games-carousel"></div>
+            <button class="carousel-arrow right" id="btn-carousel-right" title="Siguiente">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: REAL HARDWARE OPTIMIZER -->
+    <section class="view-section view-scroll" id="view-optimizer">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span>Optimizador gráfico</span>
+          </div>
+          <span class="status-chip status-ok" id="opt-hw-badge">Detectando GPU...</span>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+          <div style="flex:2; min-width:240px;">
+            <label style="display:block; font-size:12px; color:var(--muted); margin-bottom:5px;">Juego instalado a optimizar</label>
+            <select class="select" id="opt-game-select" style="width:100%;"></select>
+          </div>
+          <div style="width:140px;">
+            <label style="display:block; font-size:12px; color:var(--muted); margin-bottom:5px;">Objetivo FPS</label>
+            <select class="select" id="opt-target-fps" style="width:100%;">
+              <option value="60" selected>60 FPS</option>
+              <option value="90">90 FPS</option>
+              <option value="120">120 FPS</option>
+              <option value="144">144 FPS</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" id="btn-opt-auto" style="padding:9px 22px; font-size:13.5px;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span>Optimizar</span>
+          </button>
+        </div>
+        <label style="display:inline-flex; align-items:center; gap:8px; margin-top:11px; font-size:12px; color:var(--muted); cursor:pointer;">
+          <input type="checkbox" id="opt-run-bench" checked style="accent-color:var(--crimson);" />
+          <span>Ejecutar pruebas reales en partida (abre el juego, espera tu F9 en partida real, mide 30s, ajusta configs reales y verifica mejora)</span>
+        </label>
+      </div>
+
+      <div id="opt-workspace" style="display:none;">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span>Motor detectado: <strong id="opt-engine-name">--</strong></span>
+            </div>
+            <button class="btn btn-danger btn-sm" id="btn-opt-revert" style="display:none;">Revertir al original (.hermes.bak)</button>
+          </div>
+
+          <div id="opt-bench-progress" style="display:none;">
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; gap:10px;">
+              <span id="opt-bench-msg">Midiendo...</span>
+              <span id="opt-bench-pct" class="mono">0%</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="opt-bench-bar" style="width:0%"></div></div>
+            <div id="opt-gameplay-controls" style="display:none; margin-top:10px; padding:10px 12px; background:rgba(244, 63, 94, 0.14); border:1px solid rgba(244, 63, 94, 0.45); border-radius:9px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <span style="font-size:12.5px;">Entra a una <strong>partida real</strong> (NO en el menú) y pulsa <code class="mono">F9</code> dentro del juego o haz clic aquí:</span>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-primary btn-sm" id="btn-opt-trigger-now">Ya estoy jugando — Medir 30s</button>
+                <button class="btn btn-danger btn-sm" id="btn-opt-cancel">Cancelar</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="opt-bottleneck-box" style="margin:10px 0; font-size:13px; color:var(--muted);"></div>
+          <div class="grid-4" id="opt-metrics-compare" style="margin-top:12px;"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><div class="panel-title">Archivos de configuración reales detectados</div></div>
+            <div id="opt-configs-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><div class="panel-title">Diff exacto de cambios aplicados</div></div>
+            <div style="overflow-x:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Parámetro</th><th>Antes</th><th>Después</th><th>Motivo técnico</th></tr>
+                </thead>
+                <tbody id="opt-diff-tbody">
+                  <tr><td colspan="4" style="color:var(--muted);">Aún no se aplicaron cambios en esta sesión.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><div class="panel-title">Historial de optimizaciones y respaldos (.hermes.bak)</div></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr><th>Juego</th><th>Motor</th><th>Diagnóstico real</th><th>Base FPS / VRAM</th><th>Post FPS / VRAM</th><th>Estado</th><th>Acción</th></tr>
+            </thead>
+            <tbody id="opt-history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: QUARANTINE & DEVSECOPS -->
+    <section class="view-section view-scroll" id="view-quarantine">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+            <span>Cuarentena y análisis</span>
+          </div>
+          <span class="status-chip status-ok" id="q-engine-badge">ClamAV + Sandbox + PE/IOC</span>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+          <div style="width:190px;">
+            <label style="display:block; font-size:12px; color:var(--muted); margin-bottom:5px;">Origen</label>
+            <select class="select" id="q-source-type" style="width:100%;">
+              <option value="gdrive">Enlace Google Drive</option>
+              <option value="local">Archivo / Carpeta local</option>
+            </select>
+          </div>
+          <div style="flex:1; min-width:280px;">
+            <label style="display:block; font-size:12px; color:var(--muted); margin-bottom:5px;">URL de Google Drive o ruta local (.rar, .zip, .7z, carpeta)</label>
+            <input type="text" class="input" id="q-source-input" style="width:100%;" placeholder="https://drive.google.com/... o ruta al archivo o carpeta" />
+          </div>
+          <button class="btn btn-primary" id="btn-q-start">Analizar e instalar</button>
+        </div>
+      </div>
+
+      <div class="panel" id="q-active-panel" style="display:none;">
+        <div class="panel-header">
+          <div class="panel-title"><span id="q-active-stage">En curso...</span></div>
+          <span class="mono" id="q-active-pct">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="q-active-bar" style="width:0%"></div></div>
+        <div class="console-log" id="q-active-logs"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><div class="panel-title">Historial de análisis</div></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr><th>Fecha</th><th>Origen</th><th>Veredicto AV</th><th>SHA-256 (Ejecutable)</th><th>Estado</th></tr>
+            </thead>
+            <tbody id="q-history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: ACCOUNTS & SYSTEM -->
+    <section class="view-section view-scroll" id="view-accounts">
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-header" style="margin-bottom:10px;">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+            <span>Cómo vincular tus cuentas paso a paso (desde 0)</span>
+          </div>
+          <span class="status-chip status-ok">Steam: Detección automática</span>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; font-size:12.5px; color:var(--muted); line-height:1.5;">
+          <div style="padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:9px;">
+            <strong style="color:var(--text); display:block; margin-bottom:3px;">1. Steam (Automático)</strong>
+            No necesitas iniciar sesión aquí. Si tienes Steam instalado en cualquier disco (<code class="mono">C:</code>, <code class="mono">D:</code>, <code class="mono">E:</code>), Hermes encuentra tus juegos automáticamente.
+          </div>
+          <div style="padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:9px;">
+            <strong style="color:var(--text); display:block; margin-bottom:3px;">2. Epic Games (Multi-Cuenta)</strong>
+            Usa el botón <strong>Abrir login Epic</strong> abajo, inicia sesión, copia el código de <code class="mono">authorizationCode</code> y pégalo para vincular sin cerrar sesión.
+          </div>
+          <div style="padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:9px;">
+            <strong style="color:var(--text); display:block; margin-bottom:3px;">3. Ubisoft Connect</strong>
+            <span id="ubi-guide-txt">Inicia sesión en Ubisoft Connect desde el botón de abajo y tus juegos instalados aparecerán en Hermes automáticamente.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                <circle cx="8.5" cy="7" r="4"></circle>
+                <line x1="20" y1="8" x2="20" y2="14"></line>
+                <line x1="23" y1="11" x2="17" y2="11"></line>
+              </svg>
+              <span>Epic Games Multi-Cuenta</span>
+            </div>
+            <button class="btn btn-sm" id="btn-epic-open-login">1. Abrir login Epic</button>
+          </div>
+          <ol style="font-size:12px; color:var(--muted); margin:0 0 12px 18px; line-height:1.65;">
+            <li>Haz clic en <strong>1. Abrir login Epic</strong> e inicia sesión en la web oficial de Epic Games.</li>
+            <li>Al entrar verás un texto con <code class="mono">"authorizationCode": "tu_codigo"</code>.</li>
+            <li>Copia ese código (no importa si incluye comillas, Hermes lo limpia solo).</li>
+            <li>Escribe un nombre abajo (ej. <em>Epic Principal</em>), pega el código y pulsa <strong>Vincular cuenta Epic</strong>.</li>
+          </ol>
+          <p style="font-size:11.5px; color:var(--muted); margin-bottom:12px; padding:8px 10px; background:rgba(244,63,94,0.08); border:1px solid rgba(244,63,94,0.22); border-radius:8px; line-height:1.45;">
+            <strong>¿Tienes más de una cuenta de Epic?</strong> Abre el enlace de login en una <em>ventana privada / incógnito</em> de tu navegador, inicia sesión con tu segunda cuenta y repite el paso 4 con otro nombre. Todas quedarán activas a la vez.
+          </p>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
+            <input type="text" class="input" id="epic-label-input" placeholder="Nombre de la cuenta (ej: Epic Principal, Epic Secundaria)" />
+            <input type="text" class="input" id="epic-code-input" placeholder="Pega aquí tu authorizationCode de Epic..." />
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-primary btn-sm" id="btn-epic-add">Vincular cuenta Epic</button>
+              <button class="btn btn-sm" id="btn-epic-import-heroic" style="display:none;">Importar sesión desde Heroic</button>
+            </div>
+          </div>
+          <div id="epic-accounts-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M12 6v6l4 2"></path>
+              </svg>
+              <span>Ubisoft Connect y Diagnóstico</span>
+            </div>
+          </div>
+          <div style="margin-bottom:16px; display:flex; align-items:center; flex-wrap:wrap; gap:10px;">
+            <button class="btn btn-primary btn-sm" id="btn-ubisoft-launch">Abrir Ubisoft Connect</button>
+            <span style="font-size:12px; color:var(--muted);" id="ubi-status-txt">Detectando...</span>
+          </div>
+          <div id="system-diag-grid" style="display:flex; flex-direction:column; gap:7px; font-size:12.5px;"></div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<!-- Details Slide-over Drawer (Custom Env & Path) -->
+<div class="drawer-backdrop" id="game-drawer-backdrop">
+  <div class="drawer">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 id="drawer-title" style="font-size:18px; font-weight:700;">Detalles del juego</h2>
+      <button class="btn btn-sm" id="btn-drawer-close">Cerrar</button>
+    </div>
+    <div id="drawer-badges" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
+    <div>
+      <label style="display:block; font-size:12px; color:var(--muted); margin-bottom:5px;">Variables de entorno personalizadas (KEY=VAL)</label>
+      <input type="text" class="input mono" id="drawer-env" style="width:100%;" placeholder="PROTON_ENABLE_NVAPI=1 ..." />
+      <button class="btn btn-primary btn-sm" id="btn-drawer-save-cfg" style="margin-top:8px;">Guardar variables</button>
+    </div>
+    <div style="font-size:12px; color:var(--muted); border-top:1px solid var(--border); padding-top:12px; word-break:break-all; line-height:1.6;">
+      <div><strong>Plataforma:</strong> <span id="drawer-plat"></span></div>
+      <div><strong>Cuenta:</strong> <span id="drawer-acc"></span></div>
+      <div><strong>Anti-Cheat:</strong> <span id="drawer-ac"></span></div>
+      <div><strong>Ruta:</strong> <code id="drawer-path"></code></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
