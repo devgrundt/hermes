@@ -848,7 +848,19 @@ webview = WebKit2.WebView.new_with_settings(settings)
 webview.set_background_color(Gdk.RGBA(0.031, 0.043, 0.067, 1.0))
 webview.load_uri(url)
 win.add(webview)
-win.connect('destroy', Gtk.main_quit)
+
+def _on_close(*_args):
+    try:
+        webview.terminate_web_process()
+    except Exception:
+        pass
+    try:
+        webview.destroy()
+    except Exception:
+        pass
+    Gtk.main_quit()
+
+win.connect('destroy', _on_close)
 win.show_all()
 Gtk.main()
 "#;
@@ -873,6 +885,9 @@ Gtk.main()
                         &format!("--app={}", url),
                         &format!("--user-data-dir={}", profile.display()),
                         "--window-size=1360,860",
+                        "--no-first-run",
+                        "--disable-background-mode",
+                        "--disable-background-networking",
                         "--disable-features=msEdgeSidebarV2",
                     ])
                     .spawn()
@@ -884,6 +899,28 @@ Gtk.main()
         // Fallback: open default browser
         let _ = hardware::cmd_quiet("cmd").args(["/C", "start", "", url]).spawn();
         None
+    }
+}
+
+fn cleanup_hermes_only_processes(data_dir: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        // Close ONLY Edge helper processes belonging to Hermes's isolated webview-profile (never games or user's Edge)
+        let profile = data_dir.join("webview-profile").to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object {{ $_.CommandLine -like '*{}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
+            profile
+        );
+        let _ = hardware::cmd_quiet("powershell")
+            .args(["-NoProfile", "-Command", &ps])
+            .status();
+        let _ = hardware::cmd_quiet("taskkill")
+            .args(["/F", "/IM", "PresentMon.exe"])
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = data_dir;
     }
 }
 
@@ -980,7 +1017,7 @@ async fn main() {
         .route("/api/os/handoff/clear", post(api_handoff_clear))
         .route("/api/update/check", get(api_update_check))
         .route("/api/update/apply", post(api_update_apply))
-        .with_state(state);
+        .with_state(state.clone());
 
     let addr = SocketAddr::from(([127, 0, 0, 1], fixed_port));
     let listener = TcpListener::bind(addr).await.expect("No se pudo enlazar 127.0.0.1");
@@ -997,9 +1034,11 @@ async fn main() {
 
         let data_dir_clone = paths.data_dir.clone();
         let url_clone = url.clone();
+        let opt_ctrl_shutdown = state.opt_control.clone();
         let _ = tokio::task::spawn_blocking(move || {
             if let Some(mut child) = spawn_desktop_window(&url_clone, &data_dir_clone) {
                 let _ = child.wait();
+                let _ = child.kill();
             } else {
                 // Keep alive if opened in external browser
                 std::thread::sleep(std::time::Duration::from_secs(3600));
@@ -1007,6 +1046,12 @@ async fn main() {
         })
         .await;
 
+        // Clean shutdown of ALL Hermes internal tasks/helpers without touching running games
+        opt_ctrl_shutdown
+            .cancel
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        cleanup_hermes_only_processes(&paths.data_dir);
         server_handle.abort();
+        std::process::exit(0);
     }
 }
