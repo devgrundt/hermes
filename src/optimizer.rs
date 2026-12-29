@@ -100,6 +100,116 @@ fn should_apply_setting(current: &str, proposed: &str, bottleneck_tight: bool) -
     true
 }
 
+fn is_known_graphics_key(k: &str) -> bool {
+    let low = k.trim().to_lowercase();
+    matches!(
+        low.as_str(),
+        "shadowquality"
+            | "texturequality"
+            | "multisamplemode"
+            | "antialiasingmode"
+            | "antialiasing"
+            | "terraintesselationquality"
+            | "environment quality"
+            | "environmentquality"
+            | "ambientocclusion"
+            | "volumetricfog"
+            | "volumetricquality"
+            | "volumetriceffectquality"
+            | "postprocessquality"
+            | "reflectionquality"
+            | "ssao"
+            | "hbao"
+            | "motionblur"
+            | "depthoffield"
+            | "foliagequality"
+            | "grassquality"
+            | "viewdistancequality"
+            | "effectsquality"
+            | "shaderquality"
+            | "raytracing"
+            | "raytracingquality"
+            | "bloom"
+            | "anisotropy"
+            | "pixelscale"
+            | "resolutionscale"
+            | "renderscale"
+            | "qualitypreset"
+    ) || low.starts_with("sg.")
+}
+
+fn suggest_generic_ini_value(key: &str, current: &str, vram_tight: bool, gpu_tight: bool) -> Option<(String, &'static str)> {
+    let low = key.trim().to_lowercase();
+    let cur = current.trim();
+    let cur_low = cur.to_lowercase();
+
+    // Numeric settings (e.g. Steep / Ubisoft Anvil / CryEngine / RE Engine)
+    if let Ok(n) = cur.parse::<i64>() {
+        return match low.as_str() {
+            "multisamplemode" if n > 0 => Some(("0".to_string(), "Desactiva MSAA pesado (alto ahorro de GPU y VRAM)")),
+            "terraintesselationquality" if n > 1 => Some(("1".to_string(), "Reduce teselación de terreno para ganar FPS estables")),
+            "shadowquality" if n > 1 => Some(("1".to_string(), "Reduce calidad de sombras para bajar carga de GPU y VRAM")),
+            "environment quality" | "environmentquality" | "foliagequality" | "grassquality" | "effectsquality" | "postprocessquality" | "reflectionquality"
+                if n > 1 && (gpu_tight || vram_tight) =>
+            {
+                Some(("1".to_string(), "Equilibra geometría/efectos para subir FPS manteniendo nitidez"))
+            }
+            "ambientocclusion" | "ssao" | "hbao" if n > 1 => Some(("1".to_string(), "Reduce costo de oclusión ambiental")),
+            "ambientocclusion" | "ssao" | "hbao" if n == 1 && gpu_tight => Some(("0".to_string(), "Libera GPU desactivando oclusión ambiental pesada")),
+            "volumetricfog" | "volumetricquality" | "volumetriceffectquality" | "raytracing" | "raytracingquality" | "motionblur" | "depthoffield"
+                if n > 0 =>
+            {
+                Some(("0".to_string(), "Reduce efecto costoso con mínimo impacto visual"))
+            }
+            "texturequality" if n > 1 && vram_tight => Some(("1".to_string(), "Ajusta texturas para evitar saturación de VRAM")),
+            "anisotropy" if n > 4 && vram_tight => Some(("4".to_string(), "Mantiene nitidez en ángulos reduciendo ancho de banda")),
+            _ => None,
+        };
+    }
+
+    // Text-based settings (High/Ultra/On/True)
+    let is_high = matches!(cur_low.as_str(), "ultra" | "veryhigh" | "very_high" | "max" | "epic" | "high");
+    let is_on = matches!(cur_low.as_str(), "on" | "true" | "enable" | "enabled");
+    match low.as_str() {
+        "raytracing" | "raytracingquality" | "motionblur" | "depthoffield" | "volumetricfog" | "volumetricquality" if is_on => {
+            Some((if cur_low == "true" { "False" } else { "Off" }.to_string(), "Desactiva efecto costoso para priorizar fluidez"))
+        }
+        "shadowquality" | "volumetricquality" | "volumetricfog" | "effectsquality" | "foliagequality" | "grassquality" | "reflectionquality" | "postprocessquality"
+            if is_high =>
+        {
+            Some((if vram_tight { "Low" } else { "Medium" }.to_string(), "Reduce carga de GPU/VRAM preservando calidad visual"))
+        }
+        "texturequality" if is_high && vram_tight => {
+            Some(("Medium".to_string(), "Ajusta texturas a la VRAM disponible"))
+        }
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn find_main_game_exe_windows(install_dir: &str) -> Option<PathBuf> {
+    let mut best: Option<(u64, PathBuf)> = None;
+    for entry in WalkDir::new(install_dir).max_depth(3).into_iter().flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let p = entry.path();
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        if ext != "exe" {
+            continue;
+        }
+        let nm = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        if nm.contains("unins") || nm.contains("crash") || nm.contains("redist") || nm.contains("setup") || nm.contains("vcredist") || nm.contains("dxsetup") || nm.contains("updater") {
+            continue;
+        }
+        let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if best.as_ref().map(|(b, _)| sz > *b).unwrap_or(true) {
+            best = Some((sz, p.to_path_buf()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 fn find_candidate_roots(game: &GameEntry) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(dir) = &game.install_dir {
@@ -271,16 +381,28 @@ pub fn probe_game_configs(game: &GameEntry) -> (String, Vec<ConfigFileDetected>)
                 None
             } else if low == "config.ini" && path_low.contains("resident") {
                 primary_engine = "RE Engine (Capcom)".to_string();
-                Some(("RE Engine (Capcom)", "ini"))
+                Some(("RE Engine (Capcom)", "generic_ini"))
             } else if low == "cs2_video.txt" || low == "video.txt" {
                 primary_engine = "Source / Source 2".to_string();
                 Some(("Source / Source 2", "vdf"))
             } else if low == "dxvk.conf" {
                 Some(("DXVK Layer", "dxvk"))
-            } else if (low == "settings.ini" || low == "graphics.ini" || low == "graphicrules.sgr")
-                && detected.len() < 6
+            } else if (low.ends_with(".ini") || low.ends_with(".cfg"))
+                && !matches!(low.as_str(), "system.ini" | "win.ini" | "desktop.ini" | "steam_emu.ini" | "config.vdf")
+                && entry.metadata().map(|m| m.len() <= 262_144).unwrap_or(false)
+                && detected.len() < 8
             {
-                Some(("PC Config", "ini"))
+                let content = read_text_auto(path).map(|(t, _, _)| t).unwrap_or_default();
+                let vals = parse_ini_values(&content);
+                let gfx_hits = vals.keys().filter(|k| is_known_graphics_key(k)).count();
+                if gfx_hits >= 2 {
+                    if primary_engine == "PC / DirectX-Vulkan" {
+                        primary_engine = format!("Motor PC ({})", fname);
+                    }
+                    Some(("Motor PC (INI gráfico)", "generic_ini"))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -901,6 +1023,46 @@ pub fn apply_real_optimization(
                 }
                 write_text_auto(&p, &content, is_utf16, has_bom)?;
             }
+            "generic_ini" => {
+                if !p.exists() {
+                    continue;
+                }
+                let (mut content, is_utf16, has_bom) = read_text_auto(&p)?;
+                let existing = parse_ini_values(&content);
+                let mut changed = false;
+                let mut backed_up = false;
+
+                let mut keys: Vec<String> = existing.keys().cloned().collect();
+                keys.sort();
+                for orig_key in keys {
+                    if let Some(cur_val) = existing.get(&orig_key) {
+                        if let Some((new_val, reason)) =
+                            suggest_generic_ini_value(&orig_key, cur_val, vram_tight, gpu_tight)
+                        {
+                            if new_val != *cur_val {
+                                if !backed_up {
+                                    let bak = ensure_backup(&p)?;
+                                    run.backup_files.push(bak);
+                                    backed_up = true;
+                                }
+                                let (updated, old) = upsert_ini_key(&content, &orig_key, &new_val);
+                                content = updated;
+                                changed = true;
+                                run.diffs.push(ConfigDiffEntry {
+                                    file: cfg.path.clone(),
+                                    key: orig_key,
+                                    before: old.unwrap_or_else(|| cur_val.clone()),
+                                    after: new_val,
+                                    reason: reason.to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    write_text_auto(&p, &content, is_utf16, has_bom)?;
+                }
+            }
             "dxvk" => {
                 #[cfg(target_os = "linux")]
                 {
@@ -917,13 +1079,16 @@ pub fn apply_real_optimization(
                     let mut plan: Vec<(&str, String, String)> = vec![
                         ("dxvk.enableStateCache", "True".to_string(), "Elimina tirones por compilación repetida de shaders".to_string()),
                         ("dxvk.numCompilerThreads", threads, "Aprovecha hilos reales de la CPU para compilar shaders".to_string()),
-                        ("d3d11.cachedDynamicResources", "a".to_string(), "Acelera buffers dinámicos en DirectX 11".to_string()),
                     ];
-                    if vram_tight && vram_total <= 6144 {
+                    // Only cache dynamic DX11 resources on >6 GB VRAM GPUs (prevents VRAM bloat on 4 GB cards)
+                    if vram_total > 6144 {
+                        plan.push(("d3d11.cachedDynamicResources", "a".to_string(), "Acelera buffers dinámicos en DirectX 11 (>6 GB VRAM)".to_string()));
+                    }
+                    if vram_total <= 6144 {
                         plan.push((
                             "dxgi.maxDeviceMemory",
                             max_vram_str,
-                            format!("Reserva margen de seguridad en {} MiB de VRAM para evitar swaps a RAM", vram_total),
+                            format!("Protege el margen de {} MiB de VRAM para evitar swaps a RAM", vram_total),
                         ));
                     }
                     if stutter_tight {
@@ -977,8 +1142,55 @@ pub fn apply_real_optimization(
     #[cfg(target_os = "windows")]
     {
         let _ = is_nvidia_gpu;
+        // Universal Windows Fallback (no Admin/UAC needed): High-Performance GPU preference + Game Mode
+        if let Some(dir) = &game.install_dir {
+            if let Some(exe_path) = find_main_game_exe_windows(dir) {
+                let exe_str = exe_path.to_string_lossy().to_string();
+                let ok = cmd_quiet("reg")
+                    .args([
+                        "add",
+                        r"HKCU\Software\Microsoft\DirectX\UserGpuPreferences",
+                        "/v",
+                        &exe_str,
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        "GpuPreference=2;",
+                        "/f",
+                    ])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok {
+                    run.diffs.push(ConfigDiffEntry {
+                        file: "Windows DirectX GPU Preference (HKCU)".to_string(),
+                        key: exe_path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("game.exe")
+                            .to_string(),
+                        before: "Auto".to_string(),
+                        after: "GpuPreference=2 (Alto rendimiento)".to_string(),
+                        reason: "Fuerza GPU dedicada al máximo rendimiento sin permisos de Admin".to_string(),
+                    });
+                }
+            }
+        }
+        let _ = cmd_quiet("reg")
+            .args([
+                "add",
+                r"HKCU\Software\Microsoft\GameBar",
+                "/v",
+                "AutoGameModeEnabled",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "1",
+                "/f",
+            ])
+            .status();
         run.notes.push(format!(
-            "Perfil ajustado para {} ({} MiB VRAM) en Windows.",
+            "Perfil ajustado para {} ({} MiB VRAM) + GPU Alto Rendimiento + Modo Juego Windows.",
             if nv.name.is_empty() { "GPU detectada" } else { &nv.name },
             vram_total
         ));

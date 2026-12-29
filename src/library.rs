@@ -1128,6 +1128,17 @@ pub fn launch_game(
                 let mut cmd = cmd_quiet("steam");
                 if game.mangohud {
                     cmd.env("MANGOHUD", "1");
+                    if let Some(home) = dirs::home_dir() {
+                        let mh_dir = home.join(".config/MangoHud");
+                        let _ = fs::create_dir_all(&mh_dir);
+                        let mh_cfg = mh_dir.join("MangoHud.conf");
+                        if !mh_cfg.exists() {
+                            let _ = fs::write(
+                                &mh_cfg,
+                                "fps\nframetime\nvram\ngpu_stats\ncpu_stats\nhud_compact\ntoggle_logging=F9\n",
+                            );
+                        }
+                    }
                 }
                 for (k, v) in &env_vars {
                     cmd.env(k, v);
@@ -1145,6 +1156,13 @@ pub fn launch_game(
                     .args(["/C", "start", "", &uri])
                     .spawn()
                     .map_err(|e| format!("No se pudo lanzar Steam: {e}"))?;
+            }
+            #[cfg(target_os = "linux")]
+            if game.mangohud {
+                return Ok(format!(
+                    "Lanzando {} vía Steam (si Steam ya estaba abierto y no ves el overlay, pon 'mangohud %command%' en Propiedades del juego en Steam)",
+                    game.title
+                ));
             }
             Ok(format!("Lanzando {} vía Steam ({})", game.title, uri))
         }
