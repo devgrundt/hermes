@@ -1098,6 +1098,140 @@ pub fn find_best_proton_linux() -> Option<PathBuf> {
     None
 }
 
+fn is_steam_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        cmd_quiet("pgrep")
+            .args(["-x", "steam"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        cmd_quiet("tasklist")
+            .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("steam.exe"))
+            .unwrap_or(false)
+    }
+}
+
+fn ensure_steam_running() -> bool {
+    if is_steam_running() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = cmd_quiet("steam")
+            .arg("-silent")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let steam_exe = find_steam_roots()
+            .into_iter()
+            .map(|r| r.join("steam.exe"))
+            .find(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)\Steam\steam.exe"));
+        if steam_exe.exists() {
+            let _ = cmd_quiet(&steam_exe.to_string_lossy())
+                .arg("-silent")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+    }
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if is_steam_running() {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            return true;
+        }
+    }
+    false
+}
+
+fn is_ubisoft_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        cmd_quiet("pgrep")
+            .args(["-f", "upc.exe"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        cmd_quiet("tasklist")
+            .args(["/FI", "IMAGENAME eq upc.exe", "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("upc.exe"))
+            .unwrap_or(false)
+    }
+}
+
+fn ensure_ubisoft_running(paths: &HermesPaths) {
+    if is_ubisoft_running() {
+        return;
+    }
+    if launch_ubisoft_client(paths).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+    }
+}
+
+fn game_needs_steam_online(game: &GameEntry) -> bool {
+    let tl = game.title.to_lowercase();
+    if tl.contains("nightreign") || tl.contains("elden ring") || tl.contains("online") {
+        return true;
+    }
+    if let Some(dir) = &game.install_dir {
+        for entry in walkdir::WalkDir::new(dir).max_depth(3).into_iter().flatten() {
+            let nm = entry.file_name().to_string_lossy().to_lowercase();
+            if matches!(
+                nm.as_str(),
+                "steam_api64.dll"
+                    | "steam_api.dll"
+                    | "onlinefix64.dll"
+                    | "onlinefix.ini"
+                    | "steam_appid.txt"
+                    | "nrsc_launcher.exe"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn game_needs_ubisoft(game: &GameEntry) -> bool {
+    let tl = game.title.to_lowercase();
+    if tl.contains("steep")
+        || tl.contains("assassin")
+        || tl.contains("far cry")
+        || tl.contains("rainbow six")
+        || tl.contains("watch dogs")
+        || tl.contains("the division")
+        || tl.contains("for honor")
+        || tl.contains("ghost recon")
+    {
+        return true;
+    }
+    if let Some(dir) = &game.install_dir {
+        for entry in walkdir::WalkDir::new(dir).max_depth(2).into_iter().flatten() {
+            let nm = entry.file_name().to_string_lossy().to_lowercase();
+            if nm.starts_with("uplay_r1") || nm.starts_with("upc_r2") || nm.contains("ubiorbitapi") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn launch_game(
     db: &Database,
     paths: &HermesPaths,
@@ -1118,6 +1252,10 @@ pub fn launch_game(
 
     match game.platform.as_str() {
         "steam" => {
+            ensure_steam_running();
+            if game.installed && game_needs_ubisoft(game) {
+                ensure_ubisoft_running(paths);
+            }
             let uri = if game.installed {
                 format!("steam://rungameid/{}", game.store_id)
             } else {
@@ -1202,6 +1340,16 @@ pub fn launch_game(
                     ));
                 }
 
+                // Silently verify/refresh isolated Epic OAuth token for THIS specific account (zero multi-account conflict)
+                let _ = cmd_quiet(&legendary.to_string_lossy())
+                    .env("LEGENDARY_CONFIG_PATH", &acc.config_dir)
+                    .arg("status")
+                    .output();
+
+                if game.installed && game_needs_ubisoft(game) {
+                    ensure_ubisoft_running(paths);
+                }
+
                 #[cfg(target_os = "linux")]
                 {
                     let proton = find_best_proton_linux()
@@ -1276,6 +1424,14 @@ pub fn launch_game(
                 .launch_cmd
                 .as_ref()
                 .ok_or("No se encontró ejecutable/script de lanzamiento.")?;
+
+            // Auto-open Steam first if this sandbox game uses Steamworks / OnlineFix / Nightreign co-op
+            let started_steam = if game_needs_steam_online(game) {
+                ensure_steam_running()
+            } else {
+                false
+            };
+            let _ = started_steam;
 
             #[cfg(target_os = "linux")]
             {
