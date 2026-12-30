@@ -857,6 +857,9 @@ fn generate_token() -> String {
 }
 
 #[cfg(target_os = "windows")]
+const WIN_ICON_RGBA: &[u8] = include_bytes!("../assets/hermes_icon_64.rgba");
+
+#[cfg(target_os = "windows")]
 fn run_native_windows_webview(
     url: &str,
     data_dir: &Path,
@@ -865,15 +868,17 @@ fn run_native_windows_webview(
     use tao::dpi::LogicalSize;
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoop};
-    use tao::window::{Theme, WindowBuilder};
+    use tao::window::{Icon, Theme, WindowBuilder};
     use wry::{WebContext, WebViewBuilder};
 
     let web_data = data_dir.join("webview2-data");
     let _ = std::fs::create_dir_all(&web_data);
+    let win_icon = Icon::from_rgba(WIN_ICON_RGBA.to_vec(), 64, 64).ok();
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("Hermes")
+        .with_window_icon(win_icon)
         .with_inner_size(LogicalSize::new(1360.0, 860.0))
         .with_min_inner_size(LogicalSize::new(980.0, 640.0))
         .with_theme(Some(Theme::Dark))
