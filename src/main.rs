@@ -45,6 +45,51 @@ struct AppState {
     bench_state: Arc<Mutex<Option<ActiveBenchmarkState>>>,
     opt_control: Arc<OptimizerControl>,
     q_jobs: ActiveJobsMap,
+    last_heartbeat_ms: Arc<std::sync::atomic::AtomicU64>,
+    shutdown_flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn api_heartbeat(
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    check_auth(&headers, &state)?;
+    state
+        .last_heartbeat_ms
+        .store(now_ms(), std::sync::atomic::Ordering::SeqCst);
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ShutdownQuery {
+    token: Option<String>,
+}
+
+async fn api_shutdown(
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<ShutdownQuery>,
+    State(state): State<Arc<AppState>>,
+) -> StatusCode {
+    let hdr_tok = headers
+        .get("x-hermes-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let q_tok = q.token.as_deref().unwrap_or("");
+    if hdr_tok == state.token || q_tok == state.token {
+        state
+            .shutdown_flag
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        StatusCode::OK
+    } else {
+        StatusCode::UNAUTHORIZED
+    }
 }
 
 fn check_auth(headers: &HeaderMap, state: &AppState) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
@@ -877,15 +922,19 @@ Gtk.main()
         let edge_candidates = [
             r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         ];
-        for edge in edge_candidates {
-            if Path::new(edge).exists() {
-                if let Ok(child) = hardware::cmd_quiet(edge)
+        for browser in edge_candidates {
+            if Path::new(browser).exists() {
+                if let Ok(child) = hardware::cmd_quiet(browser)
                     .args([
                         &format!("--app={}", url),
                         &format!("--user-data-dir={}", profile.display()),
+                        "--new-window",
                         "--window-size=1360,860",
                         "--no-first-run",
+                        "--no-default-browser-check",
                         "--disable-background-mode",
                         "--disable-background-networking",
                         "--disable-features=msEdgeSidebarV2",
@@ -899,6 +948,59 @@ Gtk.main()
         // Fallback: open default browser
         let _ = hardware::cmd_quiet("cmd").args(["/C", "start", "", url]).spawn();
         None
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn wait_for_windows_ui_close(
+    child: Option<std::process::Child>,
+    last_hb: Arc<std::sync::atomic::AtomicU64>,
+    shutdown_flag: Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::atomic::Ordering;
+    let boot_ms = now_ms();
+
+    if let Some(mut c) = child {
+        // Wait for direct process exit, OR early shutdown beacon from UI
+        loop {
+            if shutdown_flag.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                return;
+            }
+            match c.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+                Err(_) => break,
+            }
+        }
+        // If Edge ran for >4 seconds and we already saw a heartbeat or it was a real window close, check if UI is still alive
+        let elapsed = now_ms().saturating_sub(boot_ms);
+        if elapsed > 4000 && shutdown_flag.load(Ordering::SeqCst) {
+            return;
+        }
+    }
+
+    // Edge often hands off the --app window to an existing/boosted process and exits the initial PID in <1s!
+    // Stay alive while the UI heartbeat is active (with 15s initial grace period for slow PCs).
+    loop {
+        if shutdown_flag.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            return;
+        }
+        let now = now_ms();
+        let hb = last_hb.load(Ordering::SeqCst);
+        if hb == 0 {
+            // No heartbeat yet: give browser up to 20s to load Hermes UI
+            if now.saturating_sub(boot_ms) > 20_000 {
+                return;
+            }
+        } else {
+            // Heartbeat was active: if silent for >9s, the window was closed
+            if now.saturating_sub(hb) > 9_000 {
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
     }
 }
 
@@ -976,6 +1078,8 @@ async fn main() {
         }
     });
 
+    let last_heartbeat_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let shutdown_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let state = Arc::new(AppState {
         token: token.clone(),
         db,
@@ -983,6 +1087,8 @@ async fn main() {
         bench_state: Arc::new(Mutex::new(None)),
         opt_control: Arc::new(OptimizerControl::default()),
         q_jobs: Arc::new(Mutex::new(HashMap::new())),
+        last_heartbeat_ms: last_heartbeat_ms.clone(),
+        shutdown_flag: shutdown_flag.clone(),
     });
 
     let app = Router::new()
@@ -1017,6 +1123,8 @@ async fn main() {
         .route("/api/os/handoff/clear", post(api_handoff_clear))
         .route("/api/update/check", get(api_update_check))
         .route("/api/update/apply", post(api_update_apply))
+        .route("/api/heartbeat", post(api_heartbeat))
+        .route("/api/shutdown", post(api_shutdown))
         .with_state(state.clone());
 
     let addr = SocketAddr::from(([127, 0, 0, 1], fixed_port));
@@ -1035,13 +1143,23 @@ async fn main() {
         let data_dir_clone = paths.data_dir.clone();
         let url_clone = url.clone();
         let opt_ctrl_shutdown = state.opt_control.clone();
+        let hb_clone = last_heartbeat_ms.clone();
+        let sd_clone = shutdown_flag.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            if let Some(mut child) = spawn_desktop_window(&url_clone, &data_dir_clone) {
-                let _ = child.wait();
-                let _ = child.kill();
-            } else {
-                // Keep alive if opened in external browser
-                std::thread::sleep(std::time::Duration::from_secs(3600));
+            let child = spawn_desktop_window(&url_clone, &data_dir_clone);
+            #[cfg(target_os = "windows")]
+            {
+                wait_for_windows_ui_close(child, hb_clone, sd_clone);
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = (hb_clone, sd_clone);
+                if let Some(mut c) = child {
+                    let _ = c.wait();
+                    let _ = c.kill();
+                } else {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
             }
         })
         .await;

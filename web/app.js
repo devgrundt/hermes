@@ -1127,7 +1127,19 @@
     });
   }
 
+  // ---------------- UI HEARTBEAT & CLEAN SHUTDOWN ON X ----------------
+  function sendHeartbeat() {
+    api('/api/heartbeat', { method: 'POST' }).catch(() => {});
+  }
+  window.addEventListener('beforeunload', () => {
+    try {
+      navigator.sendBeacon(`/api/shutdown?token=${encodeURIComponent(TOKEN)}`);
+    } catch (_) {}
+  });
+
   // ---------------- BOOT ----------------
+  sendHeartbeat();
+  setInterval(sendHeartbeat, 2500);
   loadSystemStatus();
   loadLibrary();
   pollHardware();
