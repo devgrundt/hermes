@@ -41,6 +41,7 @@ jobs:
         run: |
           mkdir -p installer-win/stage/tools
           cp target/x86_64-pc-windows-gnu/release/hermes.exe installer-win/stage/Hermes.exe
+          cp assets/WebView2Loader.dll installer-win/stage/WebView2Loader.dll
           cp assets/hermes.ico installer-win/stage/hermes.ico
           cp web/hermes-icon.svg installer-win/stage/hermes-icon.svg
           curl -fSL -o installer-win/stage/tools/legendary.exe \

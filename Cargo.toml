@@ -1,6 +1,6 @@
 [package]
 name = "hermes"
-version = "2.0.4"
+version = "2.1.0"
 edition = "2021"
 description = "Hermes"
 include = ["src/**", "web/**", "assets/**", "build.rs", "Cargo.toml"]
@@ -21,6 +21,10 @@ regex = "1"
 walkdir = "2"
 dirs = "5"
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.32"
+wry = "0.50"
 
 [profile.release]
 opt-level = 3

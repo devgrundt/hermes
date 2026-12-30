@@ -856,11 +856,74 @@ fn generate_token() -> String {
     hex::encode(bytes)
 }
 
+#[cfg(target_os = "windows")]
+fn run_native_windows_webview(
+    url: &str,
+    data_dir: &Path,
+    opt_ctrl: Arc<OptimizerControl>,
+) {
+    use tao::dpi::LogicalSize;
+    use tao::event::{Event, WindowEvent};
+    use tao::event_loop::{ControlFlow, EventLoop};
+    use tao::window::{Theme, WindowBuilder};
+    use wry::{WebContext, WebViewBuilder};
+
+    let web_data = data_dir.join("webview2-data");
+    let _ = std::fs::create_dir_all(&web_data);
+
+    let event_loop = EventLoop::new();
+    let window = WindowBuilder::new()
+        .with_title("Hermes")
+        .with_inner_size(LogicalSize::new(1360.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(980.0, 640.0))
+        .with_theme(Some(Theme::Dark))
+        .build(&event_loop)
+        .expect("No se pudo crear la ventana nativa de Hermes");
+
+    let mut web_context = WebContext::new(Some(web_data));
+    let _webview = WebViewBuilder::with_web_context(&mut web_context)
+        .with_url(url)
+        .with_background_color((7, 8, 12, 255))
+        .with_new_window_req_handler(|uri: String| {
+            let _ = hardware::cmd_quiet("cmd")
+                .args(["/C", "start", "", &uri])
+                .spawn();
+            false
+        })
+        .build(&window);
+
+    if _webview.is_err() {
+        // Rare fallback if WebView2 runtime is missing on an old Windows 10 PC
+        let _ = hardware::cmd_quiet("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+        return;
+    }
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            opt_ctrl
+                .cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = hardware::cmd_quiet("taskkill")
+                .args(["/F", "/IM", "PresentMon.exe"])
+                .status();
+            *control_flow = ControlFlow::Exit;
+            std::process::exit(0);
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
 fn spawn_desktop_window(url: &str, data_dir: &Path) -> Option<std::process::Child> {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = data_dir;
-        let py_window = r#"
+    let _ = data_dir;
+    let py_window = r#"
 import os, sys, gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('WebKit2', '4.1')
@@ -909,125 +972,13 @@ win.connect('destroy', _on_close)
 win.show_all()
 Gtk.main()
 "#;
-        std::process::Command::new("python3")
-            .args(["-c", py_window, url])
-            .spawn()
-            .ok()
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let profile = data_dir.join("webview-profile");
-        let _ = std::fs::create_dir_all(&profile);
-        let edge_candidates = [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        ];
-        for browser in edge_candidates {
-            if Path::new(browser).exists() {
-                if let Ok(child) = hardware::cmd_quiet(browser)
-                    .args([
-                        &format!("--app={}", url),
-                        &format!("--user-data-dir={}", profile.display()),
-                        "--new-window",
-                        "--window-size=1360,860",
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                        "--disable-background-mode",
-                        "--disable-background-networking",
-                        "--disable-features=msEdgeSidebarV2",
-                    ])
-                    .spawn()
-                {
-                    return Some(child);
-                }
-            }
-        }
-        // Fallback: open default browser
-        let _ = hardware::cmd_quiet("cmd").args(["/C", "start", "", url]).spawn();
-        None
-    }
+    std::process::Command::new("python3")
+        .args(["-c", py_window, url])
+        .spawn()
+        .ok()
 }
 
-#[cfg(target_os = "windows")]
-fn wait_for_windows_ui_close(
-    child: Option<std::process::Child>,
-    last_hb: Arc<std::sync::atomic::AtomicU64>,
-    shutdown_flag: Arc<std::sync::atomic::AtomicBool>,
-) {
-    use std::sync::atomic::Ordering;
-    let boot_ms = now_ms();
-
-    if let Some(mut c) = child {
-        // Wait for direct process exit, OR early shutdown beacon from UI
-        loop {
-            if shutdown_flag.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                return;
-            }
-            match c.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
-                Err(_) => break,
-            }
-        }
-        // If Edge ran for >4 seconds and we already saw a heartbeat or it was a real window close, check if UI is still alive
-        let elapsed = now_ms().saturating_sub(boot_ms);
-        if elapsed > 4000 && shutdown_flag.load(Ordering::SeqCst) {
-            return;
-        }
-    }
-
-    // Edge often hands off the --app window to an existing/boosted process and exits the initial PID in <1s!
-    // Stay alive while the UI heartbeat is active (with 15s initial grace period for slow PCs).
-    loop {
-        if shutdown_flag.load(Ordering::SeqCst) {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            return;
-        }
-        let now = now_ms();
-        let hb = last_hb.load(Ordering::SeqCst);
-        if hb == 0 {
-            // No heartbeat yet: give browser up to 20s to load Hermes UI
-            if now.saturating_sub(boot_ms) > 20_000 {
-                return;
-            }
-        } else {
-            // Heartbeat was active: if silent for >9s, the window was closed
-            if now.saturating_sub(hb) > 9_000 {
-                return;
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-    }
-}
-
-fn cleanup_hermes_only_processes(data_dir: &Path) {
-    #[cfg(target_os = "windows")]
-    {
-        // Close ONLY Edge helper processes belonging to Hermes's isolated webview-profile (never games or user's Edge)
-        let profile = data_dir.join("webview-profile").to_string_lossy().replace('\'', "''");
-        let ps = format!(
-            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object {{ $_.CommandLine -like '*{}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
-            profile
-        );
-        let _ = hardware::cmd_quiet("powershell")
-            .args(["-NoProfile", "-Command", &ps])
-            .status();
-        let _ = hardware::cmd_quiet("taskkill")
-            .args(["/F", "/IM", "PresentMon.exe"])
-            .status();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = data_dir;
-    }
-}
-
-#[tokio::main]
-async fn main() {
+fn main() {
     let args: Vec<String> = std::env::args().collect();
     let headless = args.iter().any(|a| a == "--headless");
     let check_handoff = args.iter().any(|a| a == "--check-handoff");
@@ -1045,11 +996,12 @@ async fn main() {
 
     let db = Arc::new(Database::open(&paths.db_path).expect("Error abriendo base de datos Hermes"));
     let token = generate_token();
+    let rt = tokio::runtime::Runtime::new().expect("No se pudo iniciar Tokio runtime");
 
     // Background sync of AreWeAntiCheatYet (cached 7 days) + top Steam names without blocking startup
     let bg_db = db.clone();
     let bg_paths = paths.clone();
-    tokio::spawn(async move {
+    rt.spawn(async move {
         let _ = compat::ensure_anticheat_db(bg_db.clone(), false).await;
         let games = library::scan_all_games(&bg_db, &bg_paths);
         let unknown: Vec<String> = games
@@ -1128,48 +1080,42 @@ async fn main() {
         .with_state(state.clone());
 
     let addr = SocketAddr::from(([127, 0, 0, 1], fixed_port));
-    let listener = TcpListener::bind(addr).await.expect("No se pudo enlazar 127.0.0.1");
-    let local_addr = listener.local_addr().unwrap();
-    let url = format!("http://{}/?token={}", local_addr, token);
+    let (listener, url) = rt.block_on(async {
+        let listener = TcpListener::bind(addr).await.expect("No se pudo enlazar 127.0.0.1");
+        let local_addr = listener.local_addr().unwrap();
+        let url = format!("http://{}/?token={}", local_addr, token);
+        (listener, url)
+    });
 
     if headless {
         println!("HERMES_READY {}", url);
-        let _ = axum::serve(listener, app).await;
+        rt.block_on(async {
+            let _ = axum::serve(listener, app).await;
+        });
     } else {
-        let server_handle = tokio::spawn(async move {
+        rt.spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
 
-        let data_dir_clone = paths.data_dir.clone();
-        let url_clone = url.clone();
         let opt_ctrl_shutdown = state.opt_control.clone();
-        let hb_clone = last_heartbeat_ms.clone();
-        let sd_clone = shutdown_flag.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let child = spawn_desktop_window(&url_clone, &data_dir_clone);
-            #[cfg(target_os = "windows")]
-            {
-                wait_for_windows_ui_close(child, hb_clone, sd_clone);
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = (hb_clone, sd_clone);
-                if let Some(mut c) = child {
-                    let _ = c.wait();
-                    let _ = c.kill();
-                } else {
-                    std::thread::sleep(std::time::Duration::from_secs(3600));
-                }
-            }
-        })
-        .await;
 
-        // Clean shutdown of ALL Hermes internal tasks/helpers without touching running games
-        opt_ctrl_shutdown
-            .cancel
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        cleanup_hermes_only_processes(&paths.data_dir);
-        server_handle.abort();
-        std::process::exit(0);
+        #[cfg(target_os = "windows")]
+        {
+            run_native_windows_webview(&url, &paths.data_dir, opt_ctrl_shutdown);
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            if let Some(mut c) = spawn_desktop_window(&url, &paths.data_dir) {
+                let _ = c.wait();
+                let _ = c.kill();
+            } else {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+            opt_ctrl_shutdown
+                .cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            std::process::exit(0);
+        }
     }
 }
